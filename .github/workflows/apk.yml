@@ -15,10 +15,12 @@ jobs:
     timeout-minutes: 45
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout source
+        uses: actions/checkout@v5
 
       - name: Frame pacing regression test
         run: |
+          set -e
           c++ -std=c++20 -O2 tests/host/framepacetest.cpp -o /tmp/framepacetest
           /tmp/framepacetest
 
@@ -26,33 +28,101 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v0.12.0 -R tiann/iDroid -p iDroid-v0.12.0.apk -O /tmp/base.apk
+          set -e
+          gh release download v0.12.0 \
+            -R tiann/iDroid \
+            -p iDroid-v0.12.0.apk \
+            -O /tmp/base.apk
+
           echo '3990d036f47aebf5391faa9812a79b5ca5a536f70c7f93c8b4c9f528ff3fada8  /tmp/base.apk' | sha256sum -c -
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Android toolchain
+        shell: bash
         run: |
-          sdkmanager 'ndk;29.0.14206865' 'build-tools;36.0.0'
-          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-          echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
+          set -e
+
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -x "$MANAGER" ]; then
+            MANAGER=$(find "$SDK/cmdline-tools" \
+              -name sdkmanager -type f | sort -V | tail -1)
+          fi
+
+          test -x "$MANAGER"
+
+          echo "Using SDK Manager: $MANAGER"
+
+          "$MANAGER" --sdk_root="$SDK" --install \
+            "ndk;29.0.14206865" \
+            "build-tools;36.0.0"
+
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$SDK/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$SDK/ndk/29.0.14206865" >> "$GITHUB_ENV"
+
+          echo "$SDK/build-tools/36.0.0" >> "$GITHUB_PATH"
+          echo "$(dirname "$MANAGER")" >> "$GITHUB_PATH"
+
+          test -d "$SDK/ndk/29.0.14206865"
+          test -x "$SDK/build-tools/36.0.0/apksigner"
+          test -x "$SDK/build-tools/36.0.0/zipalign"
+
+          echo "Android toolchain ready"
 
       - name: Build kernel only
-        run: scripts/build.sh
+        shell: bash
+        run: |
+          set -e
+          bash scripts/build.sh
+          test -f build/android/ikernel
 
       - name: Repackage and sign
+        shell: bash
         run: |
-          mkdir -p out
-          python3 scripts/repack-kernel.py /tmp/base.apk build/android/ikernel /tmp/unsigned.apk
-          zipalign -P 16 -f 4 /tmp/unsigned.apk /tmp/aligned.apk
-          keytool -genkeypair -keystore /tmp/experimental.jks -storepass android -keypass android -alias experimental -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=iDroid Experimental'
-          apksigner sign --ks /tmp/experimental.jks --ks-pass pass:android --key-pass pass:android --out out/iDroid-0.12.0-kernel-test.apk /tmp/aligned.apk
-          apksigner verify --verbose out/iDroid-0.12.0-kernel-test.apk
-          zipalign -c -P 16 4 out/iDroid-0.12.0-kernel-test.apk
-          (cd out && sha256sum *.apk > SHA256SUMS.txt)
+          set -e
 
-      - uses: actions/upload-artifact@v4
+          mkdir -p out
+
+          python3 scripts/repack-kernel.py \
+            /tmp/base.apk \
+            build/android/ikernel \
+            /tmp/unsigned.apk
+
+          zipalign -P 16 -f 4 \
+            /tmp/unsigned.apk \
+            /tmp/aligned.apk
+
+          keytool -genkeypair \
+            -keystore /tmp/experimental.jks \
+            -storepass android \
+            -keypass android \
+            -alias experimental \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 3650 \
+            -dname 'CN=iDroid Experimental'
+
+          apksigner sign \
+            --ks /tmp/experimental.jks \
+            --ks-pass pass:android \
+            --key-pass pass:android \
+            --out out/iDroid-0.12.0-kernel-test.apk \
+            /tmp/aligned.apk
+
+          apksigner verify --verbose \
+            out/iDroid-0.12.0-kernel-test.apk
+
+          zipalign -c -P 16 4 \
+            out/iDroid-0.12.0-kernel-test.apk
+
+          cd out
+          sha256sum *.apk > SHA256SUMS.txt
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v5
         with:
           name: iDroid-0.12.0-kernel-test
           path: out/
