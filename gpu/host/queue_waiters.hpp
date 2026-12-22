@@ -15,21 +15,18 @@ class QueueWaiters {
     uint64_t queue, through, reader;
     std::condition_variable changed;
     Wait* next;
-    Wait** prev_link;
   };
   Wait* head_ = nullptr;
 
  public:
   void wait_until(std::unique_lock<std::mutex>& lock, uint64_t queue, uint64_t through,
                   std::chrono::steady_clock::time_point deadline, uint64_t reader = 0) {
-    Wait w{queue, through, reader, {}, head_, &head_};
-    if (head_) head_->prev_link = &w.next;
+    Wait w{queue, through, reader, {}, head_};
     head_ = &w;
     w.changed.wait_until(lock, deadline);
-    // Unlink in constant time under Host::lock_, even when newer readers
-    // were inserted while this one slept.
-    *w.prev_link = w.next;
-    if (w.next) w.next->prev_link = w.prev_link;
+    auto** slot = &head_;
+    while (*slot != &w) slot = &(*slot)->next;
+    *slot = w.next;
   }
 
   // All matching readers can proceed. They recheck the entire snapshot on wake.

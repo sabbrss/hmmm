@@ -83,26 +83,6 @@ class SurfaceWrites {
   void downloaded(List& list, const List& snapshot) {
     if (snapshot.empty() || list.empty()) return;
     if (list == snapshot) return forget(list);
-    // Keep the allocation-free path for ordinary short snapshots. For a deep
-    // backlog, index exact pairs and distinct queues once instead of repeatedly
-    // scanning the snapshot and the live list while holding surface_lock_.
-    if (snapshot.size() >= 32 && list.size() >= 32) {
-      List sorted = snapshot;
-      std::sort(sorted.begin(), sorted.end());
-      list.erase(std::remove_if(list.begin(), list.end(), [&](const auto& w) {
-        return std::binary_search(sorted.begin(), sorted.end(), w);
-      }), list.end());
-      std::vector<uint64_t> live;
-      live.reserve(list.size());
-      for (auto w : list) live.push_back(w.first);
-      std::sort(live.begin(), live.end());
-      for (size_t i = 0; i < sorted.size();) {
-        const auto queue = sorted[i].first;
-        if (!std::binary_search(live.begin(), live.end(), queue)) remove(list, queue);
-        do { ++i; } while (i < sorted.size() && sorted[i].first == queue);
-      }
-      return;
-    }
     list.erase(std::remove_if(list.begin(), list.end(), [&](const auto& w) {
       return std::find(snapshot.begin(), snapshot.end(), w) != snapshot.end();
     }), list.end());

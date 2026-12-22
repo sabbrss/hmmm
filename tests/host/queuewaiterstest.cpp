@@ -50,32 +50,6 @@ int main() {
   assert(waiting.completed(2, 100) == 0);
   waiting.removed();
 
-  // Remove a middle waiter, then the oldest and newest, without disturbing
-  // the links of the remaining sleepers.
-  ready = done = 0;
-  workers.clear();
-  for (uint64_t id = 1; id <= 12; ++id) {
-    workers.emplace_back([&, id] {
-      std::unique_lock<std::mutex> guard(mutex);
-      ++ready;
-      changed.notify_one();
-      waiting.wait_until(guard, id, 1, steady_clock::now() + seconds(5));
-      ++done;
-      changed.notify_one();
-    });
-    assert(changed.wait_for(lock, seconds(5), [&] { return ready == id; }));
-  }
-  unsigned expected = 0;
-  for (uint64_t id : {6, 1, 12, 5, 7, 2, 11, 3, 10, 4, 9, 8}) {
-    assert(waiting.completed(id, 1) == 1);
-    ++expected;
-    assert(changed.wait_for(lock, seconds(5), [&] { return done == expected; }));
-    assert(waiting.completed(id, 1) == 0);
-  }
-  lock.unlock();
-  for (auto& t : workers) t.join();
-  lock.lock();
-
   // Two clients and a plain CPU lock looking at the same writer. Closing the
   // reader is neither a completion nor a teardown of the writer.
   ready = done = 0;

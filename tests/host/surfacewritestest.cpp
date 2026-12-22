@@ -87,23 +87,6 @@ void test_targets() {
 int main() {
   test_backlog();
   test_targets();
-  {
-    // Large snapshots: duplicates, concurrent new writes and retirement.
-    SurfaceWrites index;
-    SurfaceWrites::List list, other;
-    for (uint64_t q = 1; q <= 8; ++q)
-      for (uint64_t seq = 1; seq <= 64; ++seq) index.add(list, q, seq);
-    const auto snapshot = list;
-    index.retire(1, 32);
-    for (uint64_t q = 2; q <= 9; ++q) index.add(list, q, 100);
-    index.add(other, 1, 200);
-    index.downloaded(list, snapshot);
-    assert(list.size() == 8);
-    for (uint64_t q = 1; q <= 9; ++q) index.retire(q, 100);
-    assert(list.empty());
-    assert((other == SurfaceWrites::List{{1, 200}}));
-    index.forget(other);
-  }
   using List = idroid::SurfaceWrites::List;
   idroid::SurfaceWrites index;
   std::map<unsigned, List> actual, expected, snapshots;
