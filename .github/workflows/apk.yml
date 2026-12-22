@@ -1,33 +1,46 @@
+
 name: APK Linux only
+
 on:
   push:
     branches: [main]
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+
     steps:
       - uses: actions/checkout@v4
+
       - name: Frame pacing regression test
         run: |
           c++ -std=c++20 -O2 tests/host/framepacetest.cpp -o /tmp/framepacetest
           /tmp/framepacetest
+
       - name: Obtain exact official APK
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download v0.12.0 -R tiann/iDroid -p iDroid-v0.12.0.apk -O /tmp/base.apk
           echo '3990d036f47aebf5391faa9812a79b5ca5a536f70c7f93c8b4c9f528ff3fada8  /tmp/base.apk' | sha256sum -c -
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Android toolchain
         run: |
           sdkmanager 'ndk;29.0.14206865' 'build-tools;36.0.0'
           echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
           echo "$ANDROID_HOME/build-tools/36.0.0" >> "$GITHUB_PATH"
+
       - name: Build kernel only
         run: scripts/build.sh
+
       - name: Repackage and sign
         run: |
           mkdir -p out
@@ -38,6 +51,7 @@ jobs:
           apksigner verify --verbose out/iDroid-0.12.0-kernel-test.apk
           zipalign -c -P 16 4 out/iDroid-0.12.0-kernel-test.apk
           (cd out && sha256sum *.apk > SHA256SUMS.txt)
+
       - uses: actions/upload-artifact@v4
         with:
           name: iDroid-0.12.0-kernel-test
