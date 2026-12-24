@@ -25,23 +25,33 @@ class FramePhase {
     }
     // Keep a learned phase across short gestures, but do not mix a previous
     // burst's samples with a newly resumed producer.
-    if (glass - last_ > 6 * period) next_ = count_ = 0;
+    if (glass - last_ > 6 * period) {
+      next_ = count_ = 0;
+      dirty_ = true;
+    }
     last_ = glass;
     if (!valid || !period || !measured || slack < -int64_t(period) || slack > int64_t(3 * period)) {
       if (++missing_ >= kWindow) *this = {};
       return;
     }
     missing_ = 0;
-    samples_[next_] = int64_t(lead(measured)) - slack;
+    const int64_t sample = int64_t(lead(measured)) - slack;
+    dirty_ |= count_ < kWindow || samples_[next_] != sample;
+    samples_[next_] = sample;
     next_ = (next_ + 1) % kWindow;
     if (count_ < kWindow) ++count_;
     if (count_ < kWindow || next_ % 8) return;
 
-    int64_t sorted[kWindow];
-    std::copy_n(samples_, kWindow, sorted);
-    // Second slowest of 32, recomputed every eight frames. Ignore one outlier.
-    constexpr int kTail = kWindow - 2;
-    std::sort(sorted, sorted + kWindow);
+    // A stable workload does not need another sort. Still update the phase
+    // controller on every scheduled evaluation, using the same statistics.
+    if (dirty_) {
+      int64_t sorted[kWindow];
+      std::copy_n(samples_, kWindow, sorted);
+      std::sort(sorted, sorted + kWindow);
+      tail_ = sorted[kWindow - 2];
+      spread_ = sorted[kWindow * 9 / 10] - sorted[kWindow / 10];
+      dirty_ = false;
+    }
     const int64_t floor = period / 8;
     const int64_t ceiling = measured;
     if (ceiling <= floor) {
@@ -51,8 +61,7 @@ class FramePhase {
     // A device whose delivery jitter is large compared with a refresh
     // needs more room. Dropped frames are absent from the fence samples,
     // so using the displayed tail alone underestimates the required lead.
-    const int64_t spread = sorted[kWindow * 9 / 10] - sorted[kWindow / 10];
-    const int64_t target = std::clamp(sorted[kTail] + std::max(int64_t(period / 5), spread), floor, ceiling);
+    const int64_t target = std::clamp(tail_ + std::max(int64_t(period / 5), spread_), floor, ceiling);
     // Do not chase individual windows: a phase jump can itself cost a frame.
     goal_ = goal_ ? (goal_ * 3 + target) / 4 : target;
     const int64_t goal = std::clamp(goal_, floor, ceiling);
@@ -70,7 +79,8 @@ class FramePhase {
   int64_t samples_[kWindow]{};
   unsigned next_ = 0, count_ = 0, missing_ = 0;
   uint64_t period_ = 0, lead_ = 0, last_ = 0;
-  bool active_ = false;
+  int64_t tail_ = 0, spread_ = 0;
+  bool active_ = false, dirty_ = true;
 };
 
 }  // namespace idroid

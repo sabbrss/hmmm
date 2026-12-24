@@ -2701,6 +2701,52 @@ int main() {
     check(!iosurface::layout(p), "a non-video plane with a short stride is still refused");
   }
 
+  // Force a direct-mapped lookup collision, then release and reuse slots.
+  {
+    iosurface::Props p{};
+    p.width = p.height = 16;
+    p.pixel_format = 0x42475241;
+    std::vector<uint64_t> out;
+    std::vector<uint8_t> made, looked;
+    std::vector<uint32_t> ids;
+    for (unsigned i = 0; i < 257; ++i) {
+      made.clear();
+      if (iosurface::method(0, {}, "", &p, out, made) != 0 || made.size() < 0x1c) break;
+      uint32_t id;
+      memcpy(&id, made.data() + 0x18, 4);
+      ids.push_back(id);
+    }
+    check(ids.size() == 257, "allocate 257 surfaces for hint collision");
+    if (ids.size() == 257) {
+      bool ok = true;
+      for (int i = 0; i < 8; ++i) {
+        for (uint32_t id : {ids.front(), ids.back()}) {
+          looked.clear();
+          uint32_t got = 0;
+          if (iosurface::method(4, {id}, "", nullptr, out, looked) || looked.size() < 0x1c) {
+            ok = false;
+            continue;
+          }
+          memcpy(&got, looked.data() + 0x18, 4);
+          ok &= got == id;
+          const uint64_t rel[6] = {id};
+          iosurface::trap(5, rel);
+        }
+      }
+      check(ok, "colliding hint entries return the requested live surface");
+    }
+    for (uint32_t id : ids) {
+      const uint64_t rel[6] = {id};
+      iosurface::trap(5, rel);
+    }
+    if (!ids.empty()) {
+      looked.clear();
+      check(iosurface::method(4, {ids.back()}, "", nullptr, out, looked) != 0,
+            "stale hint cannot resurrect a released surface");
+    }
+    rmdir(path::g_shm_dir);
+  }
+
   if (failures) {
     fprintf(stderr, "iosurfacetest: %d failed\n", failures);
     return 1;

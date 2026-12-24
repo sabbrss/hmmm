@@ -96,6 +96,11 @@ struct Table {
   uint32_t cursor;
   std::atomic<uint64_t> retiring[kMaxSurfaces / 64];
   KvStripe kv_locks[kKvLockStripes];
+  // Advisory slot hints, protected by the same shared lock as the table.
+  // Zero means empty; a hit is always checked against the live slot.
+  uint16_t lookup_hint[256];
+  bool ids_wrapped;
+
 };
 
 Table* g;
@@ -494,8 +499,18 @@ bool pending_retirement() {
 }
 
 Surface* find(uint32_t id) {
-  for (auto& s : g->s)
-    if (s.used && s.id == id && !retiring(s)) return &s;
+  auto live = [id](const Surface& s) {
+    return s.used && s.id == id && !retiring(s);
+  };
+  // Do not change first-match semantics in the theoretical ID wrap case.
+  auto& hint = g->lookup_hint[id % 256];
+  if (!g->ids_wrapped && hint && hint <= kMaxSurfaces && live(g->s[hint - 1]))
+    return &g->s[hint - 1];
+  for (auto& s : g->s) {
+    if (!live(s)) continue;
+    if (!g->ids_wrapped) hint = static_cast<uint16_t>(&s - g->s + 1);
+    return &s;
+  }
   return nullptr;
 }
 
@@ -1404,7 +1419,10 @@ int32_t method(uint32_t selector, const std::vector<uint64_t>& in, const std::st
             if (retiring(s)) unlist(&s - g->s);
             id = g->next_id++;
             if (!id) id = g->next_id++;
+            if (g->next_id <= id) g->ids_wrapped = true;
             s = {true, id, 1, p, in_ram, false, ram_at, ram_len};
+            if (!g->ids_wrapped)
+              g->lookup_hint[id % 256] = static_cast<uint16_t>(&s - g->s + 1);
             break;
           }
       }
